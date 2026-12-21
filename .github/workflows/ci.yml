@@ -39,3 +39,19 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  stack:
+    name: Full stack (docker compose)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start
+        run: docker compose up --build --detach
+      - name: Accept a lead through nginx and check the discounted e-mail
+        run: |
+          curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors http://localhost:3000/api/leads/invited
+          curl --fail --silent --show-error --request POST http://localhost:3000/api/leads/5600123/accept
+          timeout 30 bash -c 'until docker compose exec -T api grep -s "USD 675.00" /app/emails/lead-5600123-accepted.txt; do sleep 1; done'
+      - name: Logs
+        if: failure()
+        run: docker compose logs
