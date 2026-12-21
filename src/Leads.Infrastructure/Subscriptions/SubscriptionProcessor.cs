@@ -40,7 +40,7 @@ internal sealed partial class SubscriptionProcessor(
             }
             while (handled == options.Value.BatchSize);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
         {
             LogRoundFailed(exception);
         }

@@ -1,5 +1,6 @@
 using Leads.Infrastructure.Persistence;
 using Leads.Infrastructure.ReadModel;
+using Leads.Infrastructure.Subscriptions;
 
 namespace Leads.Api;
 
@@ -30,6 +31,12 @@ internal static class MaintenanceCommands
                     Console.WriteLine($"Read model rebuilt from {await rebuilder.RebuildAsync(CancellationToken.None)} events.");
                 }
 
+                return true;
+
+            // Sends again the notifications that were given up on after too many failures.
+            case "retry-parked":
+                var (delivered, stillParked) = await ParkedEventsRetrier.RunAsync(app.Services, CancellationToken.None);
+                Console.WriteLine($"Parked events: {delivered} delivered, {stillParked} still parked.");
                 return true;
 
             default:

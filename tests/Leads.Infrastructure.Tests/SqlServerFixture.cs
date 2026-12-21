@@ -1,4 +1,5 @@
 using Leads.Application;
+using Leads.Application.Abstractions;
 using Leads.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -21,14 +22,14 @@ public sealed class SqlServerFixture : IAsyncLifetime
     public async ValueTask DisposeAsync() => await _container.DisposeAsync();
 
     /// <summary>Real application + infrastructure wiring over a fresh, migrated database.</summary>
-    public async Task<TestApp> CreateAppAsync(bool seed = false)
+    public async Task<TestApp> CreateAppAsync(bool seed = false, IEmailSender? emailSender = null)
     {
         var connectionString = new SqlConnectionStringBuilder(_container.GetConnectionString())
         {
             InitialCatalog = $"leads_{Guid.NewGuid():N}",
         }.ConnectionString;
 
-        var app = BuildApp(connectionString);
+        var app = BuildApp(connectionString, emailSender);
         await using var scope = app.Scope();
         if (seed)
         {
@@ -59,7 +60,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
         }.ConnectionString);
     }
 
-    private static TestApp BuildApp(string connectionString)
+    private static TestApp BuildApp(string connectionString, IEmailSender? emailSender = null)
     {
         var emailDirectory = Directory.CreateTempSubdirectory("leads-emails-").FullName;
         var configuration = new ConfigurationBuilder()
@@ -77,6 +78,10 @@ public sealed class SqlServerFixture : IAsyncLifetime
             .AddSingleton<TimeProvider>(clock)
             .AddApplication()
             .AddInfrastructure(configuration);
+        if (emailSender is not null)
+        {
+            services.AddSingleton(emailSender); // the last registration wins
+        }
 
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         return new TestApp(provider, clock, emailDirectory);

@@ -41,6 +41,8 @@ public sealed class TestApp(ServiceProvider provider, FakeTimeProvider clock, st
         return await scope.Get<NotificationSubscription>().CatchUpAsync(Ct);
     }
 
+    public Task<(int Delivered, int StillParked)> RetryParkedAsync() => ParkedEventsRetrier.RunAsync(provider, Ct);
+
     internal async Task<SubscriptionCheckpoint> CheckpointAsync()
     {
         await using var scope = Scope();

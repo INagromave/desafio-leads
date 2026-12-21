@@ -12,7 +12,8 @@ namespace Leads.Infrastructure.Subscriptions;
 /// <summary>
 /// Reads the event store after its checkpoint and publishes each event through MediatR (the sales
 /// e-mail handler listens to LeadAccepted). Delivery is at least once, in order: the checkpoint only
-/// moves after a successful publish, and a failure stops the batch so the event is retried first.
+/// moves after a successful publish, and a failure stops the batch so the event is retried first,
+/// after a growing delay. An event that keeps failing is parked, to be sent by RetryParkedAsync.
 /// </summary>
 internal sealed partial class NotificationSubscription(
     LeadsDbContext db,
@@ -36,7 +37,7 @@ internal sealed partial class NotificationSubscription(
         var checkpoint = await db.Checkpoints
             .FromSql($"SELECT * FROM SubscriptionCheckpoints WITH (UPDLOCK, READPAST) WHERE Name = {Name}")
             .SingleOrDefaultAsync(cancellationToken);
-        if (checkpoint is null)
+        if (checkpoint is null || checkpoint.NextAttemptAt > clock.GetUtcNow())
         {
             return 0;
         }
@@ -61,6 +62,7 @@ internal sealed partial class NotificationSubscription(
 
             checkpoint.FailedAttempts++;
             checkpoint.LastError = error;
+            checkpoint.NextAttemptAt = clock.GetUtcNow() + options.Value.DelayAfter(checkpoint.FailedAttempts);
             LogDeliveryFailed(stored.Position, stored.Type, checkpoint.FailedAttempts, error);
 
             if (checkpoint.FailedAttempts >= options.Value.MaxAttempts)
@@ -86,6 +88,36 @@ internal sealed partial class NotificationSubscription(
         return handled;
     }
 
+    /// <summary>Publishes the parked events again, on request, once the cause of the failure is fixed.</summary>
+    /// <returns>How many were delivered, and how many failed again and stay parked.</returns>
+    public async Task<(int Delivered, int StillParked)> RetryParkedAsync(CancellationToken cancellationToken)
+    {
+        var parkedEvents = await db.ParkedEvents
+            .Where(parked => parked.Subscription == Name)
+            .OrderBy(parked => parked.Position)
+            .ToListAsync(cancellationToken);
+
+        var delivered = 0;
+        foreach (var parked in parkedEvents)
+        {
+            var stored = await db.Events.AsNoTracking().SingleAsync(e => e.Position == parked.Position, cancellationToken);
+            var error = await TryPublishAsync(stored, cancellationToken);
+            if (error is null)
+            {
+                db.ParkedEvents.Remove(parked);
+                delivered++;
+            }
+            else
+            {
+                parked.Error = error;
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return (delivered, parkedEvents.Count - delivered);
+    }
+
     /// <summary>Creates the checkpoint row if missing. A new subscription starts at <paramref name="startAt"/>.</summary>
     public static Task EnsureCheckpointAsync(LeadsDbContext db, long startAt, CancellationToken cancellationToken) =>
         db.Database.ExecuteSqlAsync(
@@ -101,6 +133,7 @@ internal sealed partial class NotificationSubscription(
         checkpoint.Position = position;
         checkpoint.FailedAttempts = 0;
         checkpoint.LastError = null;
+        checkpoint.NextAttemptAt = null;
     }
 
     [SuppressMessage(
@@ -117,8 +150,9 @@ internal sealed partial class NotificationSubscription(
             await publisher.Publish(notification, cancellationToken);
             return null;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // A provider timeout is also an OperationCanceledException: only a shutdown may escape.
             var message = $"{exception.GetType().Name}: {exception.Message}";
             return message.Length > MaxErrorLength ? message[..MaxErrorLength] : message;
         }

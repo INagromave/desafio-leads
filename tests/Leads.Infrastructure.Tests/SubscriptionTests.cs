@@ -1,4 +1,6 @@
+using Leads.Application.Abstractions;
 using Leads.Application.Features.Leads;
+using Leads.Infrastructure.Subscriptions;
 using Microsoft.EntityFrameworkCore;
 
 namespace Leads.Infrastructure.Tests;
@@ -55,9 +57,38 @@ public sealed class SubscriptionTests(SqlServerFixture sql)
         Assert.Contains("IOException", failing.LastError, StringComparison.Ordinal);
 
         app.BreakEmail(broken: false);
+        Assert.Equal(0, await app.RunNotificationsAsync()); // still waiting: not tried again yet
+        Assert.Equal(1, (await app.CheckpointAsync()).FailedAttempts);
+
+        app.Clock.Advance(TimeSpan.FromSeconds(2));
         Assert.Equal(1, await app.RunNotificationsAsync());
         Assert.Single(app.Emails());
-        Assert.Null((await app.CheckpointAsync()).LastError);
+        var recovered = await app.CheckpointAsync();
+        Assert.Null(recovered.LastError);
+        Assert.Null(recovered.NextAttemptAt);
+    }
+
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(2, 4)]
+    [InlineData(8, 256)]
+    [InlineData(9, 300)]
+    [InlineData(5000, 300)]
+    public void The_retry_delay_doubles_up_to_a_ceiling(int failedAttempts, int expectedSeconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), new SubscriptionOptions().DelayAfter(failedAttempts));
+
+    [Fact]
+    public async Task A_provider_timeout_is_a_failed_attempt_not_a_shutdown()
+    {
+        await using var app = await sql.CreateAppAsync(emailSender: new TimingOutEmailSender());
+        await app.AddLeadAsync(5577421, 62m);
+        await Decide(app, new AcceptLeadCommand(5577421));
+
+        Assert.Equal(1, await app.RunNotificationsAsync()); // LeadCreated; then the e-mail times out
+
+        var checkpoint = await app.CheckpointAsync();
+        Assert.Equal(1, checkpoint.FailedAttempts);
+        Assert.Contains("TaskCanceledException", checkpoint.LastError, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -73,6 +104,7 @@ public sealed class SubscriptionTests(SqlServerFixture sql)
         for (var round = 1; round <= 3; round++) // Subscriptions:MaxAttempts = 3 in the fixture
         {
             Assert.Equal(round == 3 ? 1 : 0, await app.RunNotificationsAsync());
+            app.Clock.Advance(TimeSpan.FromMinutes(5));
         }
 
         await using (var scope = app.Scope())
@@ -82,10 +114,24 @@ public sealed class SubscriptionTests(SqlServerFixture sql)
             Assert.Contains("IOException", parked.Error, StringComparison.Ordinal);
         }
 
+        Assert.Equal((0, 1), await app.RetryParkedAsync()); // still broken: stays parked
+
         app.BreakEmail(broken: false);
         await Decide(app, new AcceptLeadCommand(5600123));
         Assert.Equal(1, await app.RunNotificationsAsync());
         Assert.Equal(["lead-5600123-accepted.txt"], app.Emails().Select(Path.GetFileName));
+
+        Assert.Equal((1, 0), await app.RetryParkedAsync());
+        Assert.Equal((0, 0), await app.RetryParkedAsync());
+        Assert.Equal(
+            ["lead-5577421-accepted.txt", "lead-5600123-accepted.txt"],
+            app.Emails().Select(Path.GetFileName).Order());
+    }
+
+    private sealed class TimingOutEmailSender : IEmailSender
+    {
+        public Task SendAsync(EmailMessage message, CancellationToken cancellationToken) =>
+            throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout.");
     }
 
     private static async Task Decide(TestApp app, MediatR.IRequest<Domain.Abstractions.Result> command)
