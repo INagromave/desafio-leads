@@ -6,7 +6,15 @@ public interface IDomainEvent
     DateTimeOffset OccurredAt { get; }
 }
 
-public abstract class AggregateRoot<TId>
+/// <summary>Non-generic view used by persistence to collect events from any aggregate.</summary>
+public interface IHasDomainEvents
+{
+    IReadOnlyCollection<IDomainEvent> DomainEvents { get; }
+
+    void ClearDomainEvents();
+}
+
+public abstract class AggregateRoot<TId> : IHasDomainEvents
     where TId : notnull
 {
     private readonly List<IDomainEvent> _domainEvents = [];

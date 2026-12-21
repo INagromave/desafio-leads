@@ -12,7 +12,27 @@ public interface ILeadRepository
 /// <summary>Commits the tracked changes, and the domain events raised by them, atomically.</summary>
 public interface IUnitOfWork
 {
+    /// <exception cref="ConcurrencyConflictException">Someone else changed the same aggregate first.</exception>
     Task SaveChangesAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Optimistic concurrency lost: the aggregate changed between load and save (e.g. two clicks on
+/// Accept in different tabs). Surfaces as 409, like a business conflict.
+/// </summary>
+public sealed class ConcurrencyConflictException : Exception
+{
+    public ConcurrencyConflictException()
+    {
+    }
+
+    public ConcurrencyConflictException(string message) : base(message)
+    {
+    }
+
+    public ConcurrencyConflictException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
 }
 
 /// <summary>Read side: projections shaped for each tab, without loading aggregates.</summary>
