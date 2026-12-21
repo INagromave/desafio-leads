@@ -91,6 +91,34 @@ public sealed class LeadEndpointsTests(SqlServerContainer sql) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Pages_are_followed_with_the_cursor_until_it_is_null()
+    {
+        var first = await _client.GetFromJsonAsync<JsonElement>("/api/leads/invited?limit=2", Ct);
+        Assert.Equal(2, first.GetProperty("items").GetArrayLength());
+
+        var cursor = first.GetProperty("nextCursor").GetString();
+        var second = await _client.GetFromJsonAsync<JsonElement>($"/api/leads/invited?limit=2&cursor={cursor}", Ct);
+        Assert.Equal(5600123, Assert.Single(second.GetProperty("items").EnumerateArray()).GetProperty("id").GetInt32());
+        Assert.Equal(JsonValueKind.Null, second.GetProperty("nextCursor").ValueKind);
+
+        var invalid = await _client.GetAsync(new Uri("/api/leads/accepted?cursor=garbage", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal("application/problem+json", invalid.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task OpenApi_documents_the_failures()
+    {
+        var document = await _client.GetFromJsonAsync<JsonElement>("/openapi/v1.json", Ct);
+        string[] StatusesOf(string path, string method) =>
+            [.. document.GetProperty("paths").GetProperty(path).GetProperty(method).GetProperty("responses").EnumerateObject().Select(r => r.Name).Order()];
+
+        Assert.Equal(["200", "400"], StatusesOf("/api/leads/invited", "get"));
+        Assert.Equal(["204", "400", "404", "409"], StatusesOf("/api/leads/{id}/accept", "post"));
+        Assert.Equal(["204", "400", "404", "409"], StatusesOf("/api/leads/{id}/decline", "post"));
+    }
+
+    [Fact]
     public async Task Health_reports_the_database_reachable()
     {
         var response = await _client.GetAsync(new Uri("/health", UriKind.Relative), Ct);
@@ -104,6 +132,6 @@ public sealed class LeadEndpointsTests(SqlServerContainer sql) : IAsyncLifetime
         var response = await _client.GetAsync(new Uri(url, UriKind.Relative), Ct);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        return [.. body.EnumerateArray()];
+        return [.. body.GetProperty("items").EnumerateArray()];
     }
 }

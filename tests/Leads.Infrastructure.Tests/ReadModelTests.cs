@@ -40,6 +40,30 @@ public sealed class ReadModelTests(SqlServerFixture sql)
     }
 
     [Fact]
+    public async Task Pages_neither_skip_nor_repeat_leads_even_when_one_leaves_the_list_in_between()
+    {
+        await using var app = await sql.CreateAppAsync();
+        var sameInstant = app.Clock.GetUtcNow().AddDays(-1);
+        for (var id = 1; id <= 5; id++)
+        {
+            await app.AddLeadAsync(id, 62m, sameInstant); // ties: only the Id orders them
+        }
+
+        await using var scope = app.Scope();
+        var first = (await scope.Mediator.Send(new GetInvitedLeadsQuery(Limit: 2), Ct)).Value;
+        Assert.Equal([5, 4], first.Items.Select(lead => lead.Id));
+
+        await scope.Mediator.Send(new DeclineLeadCommand(5), Ct); // an offset would now skip lead 3
+
+        var second = (await scope.Mediator.Send(new GetInvitedLeadsQuery(first.NextCursor, 2), Ct)).Value;
+        Assert.Equal([3, 2], second.Items.Select(lead => lead.Id));
+
+        var last = (await scope.Mediator.Send(new GetInvitedLeadsQuery(second.NextCursor, 2), Ct)).Value;
+        Assert.Equal([1], last.Items.Select(lead => lead.Id));
+        Assert.Null(last.NextCursor);
+    }
+
+    [Fact]
     public async Task The_read_model_can_be_deleted_and_rebuilt_from_the_events_alone()
     {
         await using var app = await sql.CreateAppAsync(seed: true);
@@ -94,7 +118,7 @@ public sealed class ReadModelTests(SqlServerFixture sql)
     {
         await using var scope = app.Scope();
         return (
-            (await scope.Mediator.Send(new GetInvitedLeadsQuery(), Ct)).Value,
-            (await scope.Mediator.Send(new GetAcceptedLeadsQuery(), Ct)).Value);
+            (await scope.Mediator.Send(new GetInvitedLeadsQuery(), Ct)).Value.Items,
+            (await scope.Mediator.Send(new GetAcceptedLeadsQuery(), Ct)).Value.Items);
     }
 }

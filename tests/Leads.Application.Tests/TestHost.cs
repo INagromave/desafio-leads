@@ -96,11 +96,19 @@ internal sealed class StubLeadQueries : ILeadQueries
 
     public List<AcceptedLeadResponse> Accepted { get; } = [];
 
-    public Task<IReadOnlyList<InvitedLeadResponse>> ListInvitedAsync(CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<InvitedLeadResponse>>(Invited);
+    public (LeadCursor? After, int Limit)? LastRequest { get; private set; }
 
-    public Task<IReadOnlyList<AcceptedLeadResponse>> ListAcceptedAsync(CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<AcceptedLeadResponse>>(Accepted);
+    public Task<Page<InvitedLeadResponse>> ListInvitedAsync(LeadCursor? after, int limit, CancellationToken cancellationToken)
+    {
+        LastRequest = (after, limit);
+        return Task.FromResult(new Page<InvitedLeadResponse>(Invited, null));
+    }
+
+    public Task<Page<AcceptedLeadResponse>> ListAcceptedAsync(LeadCursor? after, int limit, CancellationToken cancellationToken)
+    {
+        LastRequest = (after, limit);
+        return Task.FromResult(new Page<AcceptedLeadResponse>(Accepted, null));
+    }
 }
 
 internal sealed class CapturingEmailSender : IEmailSender

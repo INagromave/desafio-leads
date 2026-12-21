@@ -38,12 +38,12 @@ public sealed class ConcurrencyConflictException : Exception
     }
 }
 
-/// <summary>Read side: projections shaped for each tab, without loading aggregates.</summary>
+/// <summary>Read side: one page of a tab, newest first, without loading aggregates.</summary>
 public interface ILeadQueries
 {
-    Task<IReadOnlyList<InvitedLeadResponse>> ListInvitedAsync(CancellationToken cancellationToken);
+    Task<Page<InvitedLeadResponse>> ListInvitedAsync(LeadCursor? after, int limit, CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<AcceptedLeadResponse>> ListAcceptedAsync(CancellationToken cancellationToken);
+    Task<Page<AcceptedLeadResponse>> ListAcceptedAsync(LeadCursor? after, int limit, CancellationToken cancellationToken);
 }
 
 /// <param name="MessageId">Stable per business fact, so a redelivered message can be recognized.</param>

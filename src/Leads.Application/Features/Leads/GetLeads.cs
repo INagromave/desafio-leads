@@ -32,24 +32,30 @@ public sealed record AcceptedLeadResponse(
     decimal Price,
     string Currency);
 
-public sealed record GetInvitedLeadsQuery : IQuery<IReadOnlyList<InvitedLeadResponse>>;
+public sealed record GetInvitedLeadsQuery(string? Cursor = null, int Limit = IPagedQuery.DefaultLimit)
+    : IQuery<Page<InvitedLeadResponse>>, IPagedQuery;
 
-public sealed record GetAcceptedLeadsQuery : IQuery<IReadOnlyList<AcceptedLeadResponse>>;
+public sealed record GetAcceptedLeadsQuery(string? Cursor = null, int Limit = IPagedQuery.DefaultLimit)
+    : IQuery<Page<AcceptedLeadResponse>>, IPagedQuery;
+
+internal sealed class GetInvitedLeadsQueryValidator : PagedQueryValidator<GetInvitedLeadsQuery>;
+
+internal sealed class GetAcceptedLeadsQueryValidator : PagedQueryValidator<GetAcceptedLeadsQuery>;
 
 internal sealed class GetInvitedLeadsQueryHandler(ILeadQueries queries)
-    : IQueryHandler<GetInvitedLeadsQuery, IReadOnlyList<InvitedLeadResponse>>
+    : IQueryHandler<GetInvitedLeadsQuery, Page<InvitedLeadResponse>>
 {
-    public async Task<Result<IReadOnlyList<InvitedLeadResponse>>> Handle(
+    public async Task<Result<Page<InvitedLeadResponse>>> Handle(
         GetInvitedLeadsQuery query,
         CancellationToken cancellationToken) =>
-        Result.Success(await queries.ListInvitedAsync(cancellationToken));
+        await queries.ListInvitedAsync(LeadCursor.ParseOrNull(query.Cursor), query.Limit, cancellationToken);
 }
 
 internal sealed class GetAcceptedLeadsQueryHandler(ILeadQueries queries)
-    : IQueryHandler<GetAcceptedLeadsQuery, IReadOnlyList<AcceptedLeadResponse>>
+    : IQueryHandler<GetAcceptedLeadsQuery, Page<AcceptedLeadResponse>>
 {
-    public async Task<Result<IReadOnlyList<AcceptedLeadResponse>>> Handle(
+    public async Task<Result<Page<AcceptedLeadResponse>>> Handle(
         GetAcceptedLeadsQuery query,
         CancellationToken cancellationToken) =>
-        Result.Success(await queries.ListAcceptedAsync(cancellationToken));
+        await queries.ListAcceptedAsync(LeadCursor.ParseOrNull(query.Cursor), query.Limit, cancellationToken);
 }

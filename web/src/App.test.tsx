@@ -44,8 +44,13 @@ const pete: AcceptedLead = {
 }
 
 /** In-memory stand-in for the API, with the same routes and status codes. */
-function fakeApi() {
-  const state = { invited: [bill, craig], accepted: [pete], failNextDecision: undefined as number | undefined }
+function fakeApi({ pageSize = 20 } = {}) {
+  const state = {
+    invited: [bill, craig],
+    accepted: [pete],
+    failNextDecision: undefined as number | undefined,
+    failReads: false,
+  }
   const calls: string[] = []
 
   const json = (body: unknown, status = 200) =>
@@ -59,8 +64,17 @@ function fakeApi() {
     const method = init?.method ?? 'GET'
     calls.push(`${method} ${url}`)
 
-    if (url === '/api/leads/invited') return json(state.invited)
-    if (url === '/api/leads/accepted') return json(state.accepted)
+    if (method === 'GET') {
+      if (state.failReads) return json({ status: 503, detail: 'Database unavailable.' }, 503)
+      const { pathname, searchParams } = new URL(url, 'http://test')
+      const leads: { id: number }[] = pathname === '/api/leads/invited' ? state.invited : state.accepted
+      // The fake cursor is the last id seen.
+      const cursor = searchParams.get('cursor')
+      const start = cursor === null ? 0 : leads.findIndex((lead) => lead.id === Number(cursor)) + 1
+      const items = leads.slice(start, start + pageSize)
+      const hasMore = start + pageSize < leads.length
+      return json({ items, nextCursor: hasMore ? String(items.at(-1)?.id) : null })
+    }
 
     const match = /^\/api\/leads\/(\d+)\/(accept|decline)$/.exec(url)
     if (method === 'POST' && match) {
@@ -196,6 +210,36 @@ describe('App', () => {
     expect(accepted).toHaveAttribute('aria-selected', 'true')
     expect(accepted).toHaveFocus()
     expect(await screen.findByRole('tabpanel', { name: 'Accepted' })).toBeInTheDocument()
+  })
+
+  it('loads the next page on demand and hides the button on the last one', async () => {
+    const api = fakeApi({ pageSize: 1 })
+    const user = userEvent.setup()
+    renderApp()
+
+    await screen.findByRole('article', { name: 'Bill' })
+    expect(screen.queryByRole('article', { name: 'Craig' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Load more' }))
+
+    expect(await screen.findByRole('article', { name: 'Craig' })).toBeInTheDocument()
+    expect(card('Bill')).toBeInTheDocument()
+    expect(api.calls).toContain('GET /api/leads/invited?cursor=5577421')
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the loaded cards when a refresh fails', async () => {
+    const api = fakeApi()
+    const user = userEvent.setup()
+    renderApp()
+
+    const billCard = await screen.findByRole('article', { name: 'Bill' })
+    api.state.failReads = true
+    await user.click(within(billCard).getByRole('button', { name: 'Decline' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Database unavailable.')
+    expect(card('Craig')).toBeInTheDocument()
+    expect(screen.queryByRole('article', { name: 'Bill' })).not.toBeInTheDocument()
   })
 
   it('shows a retry when the list cannot be loaded', async () => {

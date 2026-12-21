@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { leadsApi, type InvitedLead, type LeadDecision } from '../api/leads'
+import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query'
+import { leadsApi, type Cursor, type InvitedLead, type LeadDecision, type Page } from '../api/leads'
 
 export const leadKeys = {
   all: ['leads'] as const,
@@ -7,13 +7,22 @@ export const leadKeys = {
   accepted: ['leads', 'accepted'] as const,
 }
 
-export function useInvitedLeads() {
-  return useQuery({ queryKey: leadKeys.invited, queryFn: leadsApi.invited })
+type Pages<T> = InfiniteData<Page<T>, Cursor>
+
+/** The pages loaded so far, as a single list. */
+function usePagedLeads<T>(queryKey: readonly string[], fetchPage: (cursor: Cursor) => Promise<Page<T>>) {
+  return useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam }) => fetchPage(pageParam),
+    initialPageParam: null as Cursor,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    select: (data: Pages<T>) => data.pages.flatMap((page) => page.items),
+  })
 }
 
-export function useAcceptedLeads() {
-  return useQuery({ queryKey: leadKeys.accepted, queryFn: leadsApi.accepted })
-}
+export const useInvitedLeads = () => usePagedLeads(leadKeys.invited, leadsApi.invited)
+
+export const useAcceptedLeads = () => usePagedLeads(leadKeys.accepted, leadsApi.accepted)
 
 interface DecideVariables {
   id: number
@@ -32,9 +41,12 @@ export function useDecideLead() {
 
     onMutate: async ({ id }) => {
       await queryClient.cancelQueries({ queryKey: leadKeys.invited })
-      const previous = queryClient.getQueryData<InvitedLead[]>(leadKeys.invited)
-      queryClient.setQueryData<InvitedLead[]>(leadKeys.invited, (leads) =>
-        leads?.filter((lead) => lead.id !== id),
+      const previous = queryClient.getQueryData<Pages<InvitedLead>>(leadKeys.invited)
+      queryClient.setQueryData<Pages<InvitedLead>>(leadKeys.invited, (data) =>
+        data && {
+          ...data,
+          pages: data.pages.map((page) => ({ ...page, items: page.items.filter((lead) => lead.id !== id) })),
+        },
       )
       return { previous }
     },

@@ -30,9 +30,20 @@ export interface AcceptedLead {
 
 export type LeadDecision = 'accept' | 'decline'
 
+/** `null` asks for the first page, and as `nextCursor` means there are no more. */
+export type Cursor = string | null
+
+export interface Page<T> {
+  items: T[]
+  nextCursor: Cursor
+}
+
+const pageOf = <T>(path: string, cursor: Cursor) =>
+  request<Page<T>>(cursor === null ? path : `${path}?cursor=${encodeURIComponent(cursor)}`)
+
 export const leadsApi = {
-  invited: () => request<InvitedLead[]>('/api/leads/invited'),
-  accepted: () => request<AcceptedLead[]>('/api/leads/accepted'),
+  invited: (cursor: Cursor) => pageOf<InvitedLead>('/api/leads/invited', cursor),
+  accepted: (cursor: Cursor) => pageOf<AcceptedLead>('/api/leads/accepted', cursor),
   decide: (id: number, decision: LeadDecision) =>
     request<void>(`/api/leads/${id}/${decision}`, { method: 'POST' }),
 }

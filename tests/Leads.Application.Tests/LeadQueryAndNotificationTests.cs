@@ -22,8 +22,40 @@ public sealed class LeadQueryAndNotificationTests : IDisposable
         var invitedResult = await _host.Mediator.Send(new GetInvitedLeadsQuery(), TestContext.Current.CancellationToken);
         var acceptedResult = await _host.Mediator.Send(new GetAcceptedLeadsQuery(), TestContext.Current.CancellationToken);
 
-        Assert.Equal([invited], invitedResult.Value);
-        Assert.Equal([accepted], acceptedResult.Value);
+        Assert.Equal([invited], invitedResult.Value.Items);
+        Assert.Equal([accepted], acceptedResult.Value.Items);
+        Assert.Equal((null, 20), _host.Queries.LastRequest);
+    }
+
+    [Fact]
+    public async Task A_cursor_survives_the_round_trip_to_text()
+    {
+        var cursor = new LeadCursor(new DateTimeOffset(2026, 1, 4, 14, 37, 0, TimeSpan.FromHours(11)).AddTicks(7), 5577421);
+
+        var result = await _host.Mediator.Send(
+            new GetInvitedLeadsQuery(cursor.ToString(), 100), TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal((cursor, 100), _host.Queries.LastRequest);
+    }
+
+    [Theory]
+    [InlineData("", 20)]
+    [InlineData("garbage", 20)]
+    [InlineData("1-2-3", 20)]
+    [InlineData("-1-2", 20)]
+    [InlineData("9223372036854775807-1", 20)] // past DateTimeOffset.MaxValue
+    [InlineData("1-99999999999", 20)]
+    [InlineData(null, 0)]
+    [InlineData(null, 101)]
+    public async Task Invalid_paging_is_refused_before_reaching_the_database(string? cursor, int limit)
+    {
+        var invited = await _host.Mediator.Send(new GetInvitedLeadsQuery(cursor, limit), TestContext.Current.CancellationToken);
+        var accepted = await _host.Mediator.Send(new GetAcceptedLeadsQuery(cursor, limit), TestContext.Current.CancellationToken);
+
+        Assert.Equal("Request.Invalid", invited.Error?.Code);
+        Assert.Equal("Request.Invalid", accepted.Error?.Code);
+        Assert.Null(_host.Queries.LastRequest);
     }
 
     [Fact]

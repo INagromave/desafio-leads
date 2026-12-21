@@ -226,6 +226,11 @@ body {
   color: #555;
 }
 
+.load-more {
+  margin-top: 20px;
+  text-align: center;
+}
+
 /* Feedback */
 
 .status {

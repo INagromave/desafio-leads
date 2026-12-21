@@ -25,11 +25,7 @@ if (await MaintenanceCommands.TryRunAsync(app, args))
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
-}
-
+app.MapOpenApi(); // /openapi/v1.json; nginx does not forward it
 app.MapLeadEndpoints();
 app.MapHealthChecks("/health");
 
