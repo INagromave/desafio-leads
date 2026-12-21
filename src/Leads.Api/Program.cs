@@ -1,0 +1,44 @@
+using Leads.Api;
+using Leads.Api.Endpoints;
+using Leads.Application;
+using Leads.Infrastructure;
+using Leads.Infrastructure.Persistence;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services
+    .AddApplication()
+    .AddInfrastructure(builder.Configuration);
+
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<ConcurrencyConflictExceptionHandler>();
+builder.Services.AddOpenApi();
+builder.Services.AddHealthChecks().AddDbContextCheck<LeadsDbContext>();
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
+    .WithOrigins(builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [])
+    .WithMethods(HttpMethods.Get, HttpMethods.Post)
+    .AllowAnyHeader()));
+
+var app = builder.Build();
+
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+app.UseCors();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+}
+
+app.MapLeadEndpoints();
+app.MapHealthChecks("/health");
+
+if (app.Configuration.GetValue("Database:InitializeOnStartup", defaultValue: false))
+{
+    await DatabaseInitializer.InitializeAsync(app.Services, app.Lifetime.ApplicationStopping);
+}
+
+await app.RunAsync();
+
+/// <summary>Entry point, exposed for WebApplicationFactory in the API tests.</summary>
+public partial class Program;
