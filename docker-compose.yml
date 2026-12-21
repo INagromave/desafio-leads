@@ -10,7 +10,7 @@ services:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Leads@Dev12345}
     ports:
-      - "${DB_PORT:-1433}:1433" # also lets `dotnet run` (Development settings) use this database
+      - "127.0.0.1:${DB_PORT:-1433}:1433" # also lets `dotnet run` (Development settings) use this database
     volumes:
       - db-data:/var/opt/mssql
     healthcheck:
@@ -42,7 +42,7 @@ services:
       migrate:
         condition: service_completed_successfully
     ports:
-      - "${API_PORT:-5080}:8080"
+      - "127.0.0.1:${API_PORT:-5080}:8080"
     volumes:
       - emails:/app/emails
     healthcheck:
@@ -59,7 +59,7 @@ services:
       api:
         condition: service_healthy
     ports:
-      - "${WEB_PORT:-3000}:8080"
+      - "127.0.0.1:${WEB_PORT:-3000}:8080"
 
 volumes:
   db-data:
