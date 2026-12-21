@@ -12,6 +12,34 @@ dispara uma notificação para `vendas@test.com`. O e-mail é falso: vira um arq
 |---|---|
 | ![Aba Invited](docs/screenshots/invited.png) | ![Aba Accepted](docs/screenshots/accepted.png) |
 
+## Diferenciais
+
+Além do que o enunciado pede (abas, aceite com desconto, recusa e e-mail), a entrega inclui:
+
+- **Event Sourcing completo, com event store próprio no SQL Server.** O `Lead` é remontado a
+  partir dos seus eventos. A tabela de leitura é atualizada na mesma transação e pode ser
+  refeita do zero com `rebuild-projections`. Os eventos não podem ser alterados nem apagados:
+  um gatilho no banco recusa `UPDATE` e `DELETE`.
+- **Concorrência tratada de verdade.** Se o mesmo lead for decidido duas vezes ao mesmo tempo,
+  o índice único `(StreamId, Version)` barra a segunda decisão, que recebe 409 em vez de
+  sobrescrever a primeira.
+- **Notificação confiável.** O e-mail sai de uma assinatura com checkpoint, que só avança
+  depois da entrega. Uma falha é repetida com espera crescente; depois de 10 falhas, o evento
+  é estacionado, o `/health` avisa e `retry-parked` o reenvia. Uma repetição não duplica o
+  e-mail.
+- **DDD e CQRS com MediatR.** As regras ficam no domínio: o desconto acima de US$ 500 e a
+  regra de que um lead só é decidido uma vez. Cada caso de uso tem seu arquivo, com validação
+  no pipeline e erros como ProblemDetails (RFC 9457) com um `code` estável.
+- **Testes contra SQL Server real.** Os testes de integração usam Testcontainers, com um banco
+  novo por teste. A CI roda tudo a cada push e ainda sobe a stack completa em containers.
+- **Segurança além do pedido.** A API conecta ao banco com privilégio mínimo, a rota de
+  convidados não devolve telefone nem e-mail, e o nginx aplica CSP e limite de POSTs.
+- **Pronto para crescer.** As listas usam paginação por cursor, a API não guarda estado e
+  pode ter várias instâncias, e o front é organizado por funcionalidade, com a regra de
+  dependência conferida no lint.
+
+Os detalhes e o porquê de cada escolha estão em [Arquitetura](#arquitetura) e [Decisões](#decisões).
+
 ## Como executar
 
 ### Opção 1: tudo em containers (recomendado)
