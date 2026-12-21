@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AcceptedLead, InvitedLead } from './api/leads'
+import type { AcceptedLead, InvitedLead } from '../features/leads'
 import { App } from './App'
 
 const bill: InvitedLead = {

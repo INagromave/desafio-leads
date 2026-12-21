@@ -1,4 +1,4 @@
-import { request } from './client'
+import { request } from '../../shared/api/client'
 
 /** A lead waiting for a decision. The API keeps the contact details hidden until it is accepted. */
 export interface InvitedLead {

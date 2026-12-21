@@ -70,11 +70,16 @@ src/
   Leads.Infrastructure  EventStore/ (eventos), ReadModel/ (tabela de leitura), Subscriptions/
                         (entrega das notificações), migrations e e-mail falso.
   Leads.Api             Endpoints, erros como ProblemDetails e comandos de manutenção.
-web/                    A SPA.
+web/src/
+  app/                  Casca da SPA: entrada, providers e as abas.
+  features/leads/       Tudo de leads (chamadas à API, hooks, cartões, painéis); o resto do
+                        app só importa pelo index.ts.
+  shared/               Cliente HTTP, componentes de UI e formatação, sem saber de leads.
 tests/                  Um projeto de testes por camada.
 ```
 
-As dependências apontam para dentro: Api → Infrastructure → Application → Domain.
+As dependências apontam para dentro: Api → Infrastructure → Application → Domain. No front,
+app → features → shared, e o lint (oxlint `no-restricted-imports`) barra o sentido contrário.
 
 ### O que acontece num aceite
 

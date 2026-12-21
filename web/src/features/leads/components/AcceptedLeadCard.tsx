@@ -1,6 +1,6 @@
-import type { AcceptedLead } from '../api/leads'
-import { formatPrice } from '../lib/format'
-import { MailIcon, PhoneIcon } from './icons'
+import { formatPrice } from '../../../shared/lib/format'
+import { MailIcon, PhoneIcon } from '../../../shared/ui/icons'
+import type { AcceptedLead } from '../api'
 import { LeadCard } from './LeadCard'
 
 export function AcceptedLeadCard({ lead }: { lead: AcceptedLead }) {

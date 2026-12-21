@@ -1,5 +1,5 @@
-import type { InvitedLead, LeadDecision } from '../api/leads'
-import { formatPrice } from '../lib/format'
+import { formatPrice } from '../../../shared/lib/format'
+import type { InvitedLead, LeadDecision } from '../api'
 import { LeadCard } from './LeadCard'
 
 interface InvitedLeadCardProps {

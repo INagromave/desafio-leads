@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from 'react'
-import { formatLeadDate } from '../lib/format'
-import { BriefcaseIcon, PinIcon } from './icons'
+import { formatLeadDate } from '../../../shared/lib/format'
+import { BriefcaseIcon, PinIcon } from '../../../shared/ui/icons'
 
 interface LeadCardProps {
   id: number

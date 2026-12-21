@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query'
-import { leadsApi, type Cursor, type InvitedLead, type LeadDecision, type Page } from '../api/leads'
+import { leadsApi, type Cursor, type InvitedLead, type LeadDecision, type Page } from './api'
 
 export const leadKeys = {
   all: ['leads'] as const,
