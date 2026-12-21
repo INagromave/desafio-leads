@@ -92,6 +92,27 @@ public sealed class SubscriptionTests(SqlServerFixture sql)
     }
 
     [Fact]
+    public async Task An_interrupted_round_does_not_send_again_what_was_already_delivered()
+    {
+        using var shutdown = new CancellationTokenSource();
+        var emails = new ShutdownOnSecondEmailSender(shutdown);
+        await using var app = await sql.CreateAppAsync(emailSender: emails);
+        await app.AddLeadAsync(5577421, 62m);
+        await app.AddLeadAsync(5600123, 750m);
+        await Decide(app, new AcceptLeadCommand(5577421));
+        await Decide(app, new AcceptLeadCommand(5600123));
+
+        await using (var scope = app.Scope())
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => scope.Get<NotificationSubscription>().CatchUpAsync(shutdown.Token));
+        }
+
+        Assert.Equal(1, await app.RunNotificationsAsync()); // only the interrupted one
+        Assert.Equal(["lead-5577421-accepted", "lead-5600123-accepted"], emails.Sent);
+    }
+
+    [Fact]
     public async Task An_event_failing_max_attempts_is_parked_and_stops_blocking_the_next_ones()
     {
         await using var app = await sql.CreateAppAsync();
@@ -132,6 +153,23 @@ public sealed class SubscriptionTests(SqlServerFixture sql)
     {
         public Task SendAsync(EmailMessage message, CancellationToken cancellationToken) =>
             throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout.");
+    }
+
+    /// <summary>The application stops while the second e-mail is being sent; later sends work.</summary>
+    private sealed class ShutdownOnSecondEmailSender(CancellationTokenSource shutdown) : IEmailSender
+    {
+        public List<string> Sent { get; } = [];
+
+        public async Task SendAsync(EmailMessage message, CancellationToken cancellationToken)
+        {
+            if (Sent.Count == 1 && !shutdown.IsCancellationRequested)
+            {
+                await shutdown.CancelAsync();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            Sent.Add(message.MessageId);
+        }
     }
 
     private static async Task Decide(TestApp app, MediatR.IRequest<Domain.Abstractions.Result> command)

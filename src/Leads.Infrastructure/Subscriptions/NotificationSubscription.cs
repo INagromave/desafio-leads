@@ -12,7 +12,7 @@ namespace Leads.Infrastructure.Subscriptions;
 /// <summary>
 /// Reads the event store after its checkpoint and publishes each event through MediatR (the sales
 /// e-mail handler listens to LeadAccepted). Delivery is at least once, in order: the checkpoint only
-/// moves after a successful publish, and a failure stops the batch so the event is retried first,
+/// moves after a successful publish, and a failure stops the round so the event is retried first,
 /// after a growing delay. An event that keeps failing is parked, to be sent by RetryParkedAsync.
 /// </summary>
 internal sealed partial class NotificationSubscription(
@@ -31,6 +31,24 @@ internal sealed partial class NotificationSubscription(
     {
         await EnsureCheckpointAsync(db, startAt: 0, cancellationToken);
 
+        var handled = 0;
+        while (handled < options.Value.BatchSize && await HandleNextAsync(cancellationToken))
+        {
+            handled++;
+        }
+
+        return handled;
+    }
+
+    /// <summary>
+    /// One event, one transaction: an interruption repeats at most the event being delivered, and
+    /// the checkpoint is locked for a single delivery.
+    /// </summary>
+    /// <returns>False when there is nothing to do now, or the event failed and will be retried.</returns>
+    private async Task<bool> HandleNextAsync(CancellationToken cancellationToken)
+    {
+        // Another instance may have moved the checkpoint since the last event: read it afresh.
+        db.ChangeTracker.Clear();
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         // UPDLOCK + READPAST: if another instance is running this subscription, skip the round.
@@ -39,27 +57,27 @@ internal sealed partial class NotificationSubscription(
             .SingleOrDefaultAsync(cancellationToken);
         if (checkpoint is null || checkpoint.NextAttemptAt > clock.GetUtcNow())
         {
-            return 0;
+            return false;
         }
 
-        var batch = await db.Events
+        var stored = await db.Events
             .AsNoTracking()
-            .Where(stored => stored.Position > checkpoint.Position)
-            .OrderBy(stored => stored.Position)
-            .Take(options.Value.BatchSize)
-            .ToListAsync(cancellationToken);
-
-        var handled = 0;
-        foreach (var stored in batch)
+            .Where(candidate => candidate.Position > checkpoint.Position)
+            .OrderBy(candidate => candidate.Position)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (stored is null)
         {
-            var error = await TryPublishAsync(stored, cancellationToken);
-            if (error is null)
-            {
-                Advance(checkpoint, stored.Position);
-                handled++;
-                continue;
-            }
+            return false;
+        }
 
+        var handled = true;
+        var error = await TryPublishAsync(stored, cancellationToken);
+        if (error is null)
+        {
+            Advance(checkpoint, stored.Position);
+        }
+        else
+        {
             checkpoint.FailedAttempts++;
             checkpoint.LastError = error;
             checkpoint.NextAttemptAt = clock.GetUtcNow() + options.Value.DelayAfter(checkpoint.FailedAttempts);
@@ -76,10 +94,11 @@ internal sealed partial class NotificationSubscription(
                 });
                 LogParked(stored.Position, stored.Type);
                 Advance(checkpoint, stored.Position);
-                handled++;
             }
-
-            break;
+            else
+            {
+                handled = false;
+            }
         }
 
         checkpoint.UpdatedAt = clock.GetUtcNow();

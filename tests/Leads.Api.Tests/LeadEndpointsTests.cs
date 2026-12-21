@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Leads.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Leads.Api.Tests;
 
@@ -125,6 +128,22 @@ public sealed class LeadEndpointsTests(SqlServerContainer sql) : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("Healthy", await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Health_is_degraded_but_still_200_while_a_notification_is_parked()
+    {
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<LeadsDbContext>().Database.ExecuteSqlRawAsync(
+                "INSERT INTO ParkedEvents (Subscription, Position, Error, ParkedAt) VALUES (N'notifications', 1, N'x', SYSDATETIMEOFFSET())",
+                Ct);
+        }
+
+        var response = await _client.GetAsync(new Uri("/health", UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Degraded", await response.Content.ReadAsStringAsync(Ct));
     }
 
     private async Task<JsonElement[]> GetArrayAsync(string url)

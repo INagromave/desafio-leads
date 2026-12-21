@@ -3,6 +3,8 @@ using Leads.Api.Endpoints;
 using Leads.Application;
 using Leads.Infrastructure;
 using Leads.Infrastructure.Persistence;
+using Leads.Infrastructure.Subscriptions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -13,7 +15,10 @@ builder.Services
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ConcurrencyConflictExceptionHandler>();
 builder.Services.AddOpenApi();
-builder.Services.AddHealthChecks().AddDbContextCheck<LeadsDbContext>();
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<LeadsDbContext>()
+    // Degraded still answers 200: it asks for attention without taking the API out of service.
+    .AddDbContextCheck<LeadsDbContext>("parked-events", HealthStatus.Degraded, customTestQuery: ParkedEventsHealth.NoneParkedAsync);
 
 var app = builder.Build();
 

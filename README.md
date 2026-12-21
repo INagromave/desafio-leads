@@ -111,7 +111,9 @@ ProblemDetails (RFC 9457) com um `code` estável, como `Lead.NotPending`.
 - **Contato protegido na API**, não só na tela: a rota de convidados não devolve telefone nem
   e-mail.
 - **Borda.** O nginx aplica CSP e outros cabeçalhos de segurança, não deixa guardar respostas
-  da API em cache e limita os POSTs por cliente (5 por segundo, rajada de 20; além disso, 429).
+  da API em cache e limita os POSTs por endereço IP (5 por segundo, rajada de 20; além disso, 429).
+  Atrás de outro proxy, todos chegariam com o mesmo IP e dividiriam a cota: seria preciso
+  configurar `set_real_ip_from` e `real_ip_header` no nginx, confiando só naquele proxy.
 - **Exposição.** As portas só abrem em `127.0.0.1` e os containers da API e da web não rodam
   como root.
 - **Senhas.** As do `docker-compose.yml` e do `appsettings.Development.json` valem só para os
@@ -137,7 +139,12 @@ está**. Em produção:
   entrega notificações (`UPDLOCK, READPAST`), sem coordenação extra. O e-mail falso grava em
   disco local; um provedor real eliminaria isso.
 - **Notificações:** uma falha é repetida com espera crescente (2 s, 4 s, 8 s… até 5 min). Depois
-  de 10 falhas, o evento é estacionado para não prender os seguintes, e `retry-parked` o reenvia.
+  de 10 falhas (uns 13 minutos), o evento é estacionado para não prender os seguintes, e
+  `retry-parked` o reenvia. Enquanto houver algum estacionado, `/health` responde `Degraded`
+  (ainda 200), para um monitor avisar.
+- **Com um provedor de e-mail real:** cada evento é confirmado em sua própria transação, que fica
+  aberta durante o envio. O envio precisaria de um timeout curto, e o provedor teria de descartar
+  repetições pelo `MessageId`, porque uma queda entre enviar e confirmar repete aquele e-mail.
 - **Escrita, o limite conhecido:** as gravações de eventos são serializadas por uma trava
   (`sp_getapplock`), para que a assinatura nunca pule um evento confirmado fora de ordem. As
   transações são curtas e as decisões são humanas, então a simplicidade compensa. Se a escrita
@@ -162,8 +169,8 @@ está**. Em produção:
   Accepted mostra.
 - **Um lead só é decidido uma vez.** De duas decisões simultâneas, o índice único
   `(StreamId, Version)` barra a segunda, que recebe 409.
-- **A entrega do e-mail pode se repetir, mas não duplica:** o `MessageId` é fixo por lead, e o
-  reenvio sobrescreve o mesmo arquivo.
+- **A entrega do e-mail pode se repetir, mas aqui não duplica:** o `MessageId` é fixo por lead, e
+  o reenvio sobrescreve o mesmo arquivo.
 - **"Notes" da aba Accepted** foi tratado como a descrição do lead, que é o que aparece na captura.
 - **Datas no fuso de quem vê.** Os exemplos foram criados em horário australiano; por isso, no
   Brasil, a hora difere da captura do enunciado.
