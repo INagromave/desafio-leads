@@ -29,8 +29,12 @@ docker compose up --build
 | http://localhost:5080/api/leads/invited | A API direto |
 | http://localhost:3000/health | Saúde da API e do banco |
 
-Na primeira subida, a API aplica as migrations e semeia os leads das capturas do enunciado,
+Antes da API, o serviço `migrate` roda uma vez: aplica as migrations, cria o usuário restrito
+`leads_app` (com o qual a API se conecta) e semeia os leads das capturas do enunciado,
 mais um de US$ 750,00 (Daniel) para mostrar o desconto.
+
+Se alguma porta já estiver em uso (por exemplo, um SQL Server local na 1433), troque-a:
+`DB_PORT=14330 API_PORT=5081 WEB_PORT=3001 docker compose up --build`.
 
 Para ver os e-mails gerados pelos aceites:
 
@@ -48,10 +52,10 @@ Para começar do zero (apaga o banco e os e-mails): `docker compose down -v`.
 
 ### Opção 2: desenvolvimento local
 
-Pré-requisitos: SDK do .NET 10, Node 20.19+ (ou 22) e Docker para o SQL Server.
+Pré-requisitos: SDK do .NET 10, Node 20.19+ (ou 22.13+) e Docker para o SQL Server.
 
 ```bash
-docker compose up -d db                      # só o SQL Server, na porta 1433
+docker compose up -d --wait db               # só o SQL Server; espera ele aceitar conexões
 dotnet run --project src/Leads.Api           # API em http://localhost:5080 (migra e semeia)
 cd web && npm install && npm run dev         # SPA em http://localhost:5173 (proxy de /api)
 ```

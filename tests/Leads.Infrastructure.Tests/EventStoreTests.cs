@@ -2,6 +2,7 @@ using Leads.Application.Abstractions;
 using Leads.Application.Features.Leads;
 using Leads.Domain.Leads;
 using Leads.Infrastructure.EventStore;
+using Leads.Infrastructure.ReadModel;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
@@ -90,6 +91,42 @@ public sealed class EventStoreTests(SqlServerFixture sql)
 
         Assert.Contains("append-only", error.Message, StringComparison.Ordinal);
         Assert.Equal(1, await scope.Db.Events.CountAsync(Ct));
+    }
+
+    [Fact]
+    public async Task The_restricted_user_runs_the_whole_flow_but_cannot_tamper_with_events()
+    {
+        await using var admin = await sql.CreateAppAsync(seed: true);
+        await using var app = await sql.ConnectAsAppUserAsync(admin);
+
+        await using (var scope = app.Scope())
+        {
+            Assert.True((await scope.Mediator.Send(new AcceptLeadCommand(5600123), Ct)).IsSuccess);
+        }
+
+        await using (var scope = app.Scope())
+        {
+            Assert.Equal(8, await scope.Get<ProjectionRebuilder>().RebuildAsync(Ct)); // 7 seeded + 1 accepted
+        }
+
+        Assert.Equal(1, await app.RunNotificationsAsync());
+        Assert.Single(app.Emails());
+
+        await using var check = app.Scope();
+        foreach (var statement in (string[])
+            [
+                "TRUNCATE TABLE EventStream",
+                "DELETE FROM EventStream",
+                "UPDATE EventStream SET Type = N'x'",
+                "DISABLE TRIGGER TR_EventStream_AppendOnly ON EventStream",
+                "CREATE TABLE Extra (Id int)",
+            ])
+        {
+            var error = await Assert.ThrowsAsync<SqlException>(() => check.Db.Database.ExecuteSqlRawAsync(statement, Ct));
+            Assert.DoesNotContain("append-only", error.Message, StringComparison.Ordinal); // refused before the trigger
+        }
+
+        Assert.Equal(8, await check.Db.Events.CountAsync(Ct));
     }
 
     [Fact]

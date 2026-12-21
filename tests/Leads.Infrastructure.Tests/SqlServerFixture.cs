@@ -28,6 +28,39 @@ public sealed class SqlServerFixture : IAsyncLifetime
             InitialCatalog = $"leads_{Guid.NewGuid():N}",
         }.ConnectionString;
 
+        var app = BuildApp(connectionString);
+        await using var scope = app.Scope();
+        if (seed)
+        {
+            await DatabaseInitializer.InitializeAsync(scope.Get<IServiceProvider>(), TestContext.Current.CancellationToken);
+        }
+        else
+        {
+            await scope.Db.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        }
+
+        return app;
+    }
+
+    /// <summary>The same database, through the restricted user the API runs as in docker-compose.</summary>
+    public async Task<TestApp> ConnectAsAppUserAsync(TestApp admin)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+
+        const string password = "Restricted@'Quoted'1";
+        await using var scope = admin.Scope();
+        await AppDatabaseUser.EnsureAsync(scope.Get<IServiceProvider>(), password, TestContext.Current.CancellationToken);
+
+        return BuildApp(new SqlConnectionStringBuilder(_container.GetConnectionString())
+        {
+            InitialCatalog = scope.Db.Database.GetDbConnection().Database,
+            UserID = AppDatabaseUser.Name,
+            Password = password,
+        }.ConnectionString);
+    }
+
+    private static TestApp BuildApp(string connectionString)
+    {
         var emailDirectory = Directory.CreateTempSubdirectory("leads-emails-").FullName;
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -46,19 +79,6 @@ public sealed class SqlServerFixture : IAsyncLifetime
             .AddInfrastructure(configuration);
 
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
-        var app = new TestApp(provider, clock, emailDirectory);
-
-        if (seed)
-        {
-            await DatabaseInitializer.InitializeAsync(provider, TestContext.Current.CancellationToken);
-        }
-        else
-        {
-            await using var scope = app.Scope();
-            await scope.Db.Database.EnsureDeletedAsync(TestContext.Current.CancellationToken);
-            await scope.Db.Database.MigrateAsync(TestContext.Current.CancellationToken);
-        }
-
-        return app;
+        return new TestApp(provider, clock, emailDirectory);
     }
 }

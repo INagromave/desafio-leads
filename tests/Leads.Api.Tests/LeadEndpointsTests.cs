@@ -50,7 +50,7 @@ public sealed class LeadEndpointsTests(SqlServerContainer sql) : IAsyncLifetime
         Assert.Equal("Daniel Harris", accepted.GetProperty("contactFullName").GetString());
         Assert.Equal("daniel.harris@mailinator.com", accepted.GetProperty("contactEmail").GetString());
 
-        // The hosted outbox processor delivers the e-mail shortly after the commit.
+        // The hosted subscription processor delivers the e-mail shortly after the commit.
         var emailFile = Path.Combine(_factory.EmailDirectory, "lead-5600123-accepted.txt");
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (!File.Exists(emailFile) && DateTime.UtcNow < deadline)

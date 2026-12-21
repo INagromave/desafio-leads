@@ -58,7 +58,7 @@ public sealed class LeadQueryAndNotificationTests : IDisposable
     }
 
     [Fact]
-    public async Task LeadAccepted_for_a_missing_lead_throws_so_the_outbox_retries()
+    public async Task LeadAccepted_for_a_missing_lead_throws_so_the_subscription_retries()
     {
         var accepted = new LeadAccepted(new LeadId(42), Money.Create(10m).Value, Money.Create(10m).Value, TestHost.Now);
 

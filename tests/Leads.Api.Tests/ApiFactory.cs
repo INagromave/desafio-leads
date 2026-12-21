@@ -22,7 +22,7 @@ public sealed class SqlServerContainer : IAsyncLifetime
     public async ValueTask DisposeAsync() => await _container.DisposeAsync();
 }
 
-/// <summary>The real API (Program.cs) over its own seeded database, with a fast outbox.</summary>
+/// <summary>The real API (Program.cs) over its own seeded database, with fast subscription polling.</summary>
 public sealed class ApiFactory(string connectionString) : WebApplicationFactory<Program>
 {
     public string EmailDirectory { get; } = Directory.CreateTempSubdirectory("leads-api-emails-").FullName;

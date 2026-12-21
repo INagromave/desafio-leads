@@ -1,7 +1,7 @@
 name: leads
 
 # Local stack for evaluation: `docker compose up --build`, then open http://localhost:3000.
-# The SA password below is for this throwaway local container only.
+# The passwords below are for these throwaway local containers only.
 
 services:
   db:
@@ -10,7 +10,7 @@ services:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Leads@Dev12345}
     ports:
-      - "1433:1433" # also lets `dotnet run` (Development settings) use this database
+      - "${DB_PORT:-1433}:1433" # also lets `dotnet run` (Development settings) use this database
     volumes:
       - db-data:/var/opt/mssql
     healthcheck:
@@ -20,28 +20,46 @@ services:
       retries: 30
       start_period: 15s
 
-  api:
-    build:
+  # Runs once and exits: schema, sample leads and the restricted user the API connects as.
+  migrate:
+    build: &api-build
       context: .
       dockerfile: src/Leads.Api/Dockerfile
+    command: ["migrate"]
     environment:
       ConnectionStrings__Leads: "Server=db;Database=Leads;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Leads@Dev12345};TrustServerCertificate=True"
-      Database__InitializeOnStartup: "true"
-      Email__OutputDirectory: /app/emails
+      Database__AppUserPassword: ${LEADS_APP_PASSWORD:-Restricted@Dev12345}
     depends_on:
       db:
         condition: service_healthy
+
+  api:
+    build: *api-build
+    environment:
+      ConnectionStrings__Leads: "Server=db;Database=Leads;User Id=leads_app;Password=${LEADS_APP_PASSWORD:-Restricted@Dev12345};TrustServerCertificate=True"
+      Email__OutputDirectory: /app/emails
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     ports:
-      - "5080:8080"
+      - "${API_PORT:-5080}:8080"
     volumes:
       - emails:/app/emails
+    healthcheck:
+      # The runtime image has no curl/wget: a plain HTTP request over bash's /dev/tcp.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
 
   web:
     build: ./web
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     ports:
-      - "3000:8080"
+      - "${WEB_PORT:-3000}:8080"
 
 volumes:
   db-data:
