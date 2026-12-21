@@ -12,7 +12,7 @@ dispara uma notificação por e-mail (falsa, gravada em arquivo) para `vendas@te
 
 | Camada | Tecnologia |
 |---|---|
-| API | .NET 6 Web API |
+| API | .NET 10 (LTS) — Minimal APIs, OpenAPI nativo |
 | Aplicação | CQRS com MediatR 12.x (licença Apache 2.0) + FluentValidation |
 | Domínio | DDD — aggregate `Lead`, value objects, eventos de domínio |
 | Persistência | EF Core + SQL Server, outbox para o evento de aceite |
@@ -37,4 +37,7 @@ _Em construção._
 
 ## Decisões
 
-_Em construção._
+- **.NET 10 (LTS) em vez do .NET 6 pedido no enunciado** — o .NET 6 está sem suporte desde
+  12/11/2024; a troca foi combinada com o avaliador. O .NET 10 tem suporte até 14/11/2028.
+
+_Demais decisões em construção._
