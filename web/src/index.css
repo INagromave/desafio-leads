@@ -1,0 +1,260 @@
+:root {
+  --orange: #f47b20;
+  --orange-dark: #d0611a;
+  --orange-soft: #f8a253;
+  --grey-avatar: #737a87;
+  --text: #333;
+  --text-muted: #6b6b6b;
+  --line: #e6e6e6;
+  --page: #ececec;
+  --card: #fff;
+  --button-grey: #e6e6e6;
+  --button-grey-dark: #bdbdbd;
+
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  color: var(--text);
+  background: var(--page);
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.app {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 8px 8px 32px;
+}
+
+/* Tabs */
+
+.tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 15%);
+}
+
+.tabs__tab {
+  padding: 16px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  font: inherit;
+  font-size: 1.05rem;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.tabs__tab + .tabs__tab {
+  border-left: 1px solid var(--line);
+}
+
+.tabs__tab[aria-selected='true'] {
+  font-weight: 600;
+  border-bottom-color: var(--orange);
+}
+
+.tabs__tab:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: -4px;
+}
+
+/* Cards */
+
+.panel {
+  margin-top: 20px;
+}
+
+.lead-list {
+  display: grid;
+  gap: 20px;
+}
+
+.lead-card {
+  background: var(--card);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
+}
+
+.lead-card__section {
+  margin: 0;
+  padding: 14px 20px;
+}
+
+.lead-card__section + .lead-card__section {
+  border-top: 1px solid var(--line);
+}
+
+.lead-card__header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.lead-card__name {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.lead-card__date {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.lead-card__details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  font-size: 0.95rem;
+  color: #555;
+}
+
+.lead-card__detail {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lead-card__description {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: #555;
+  max-width: 62ch;
+}
+
+.lead-card__body .lead-card__description {
+  margin: 10px 0 0;
+}
+
+.lead-card__contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
+.contact-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--orange);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.contact-link:hover,
+.contact-link:focus-visible {
+  text-decoration: underline;
+}
+
+.lead-card__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 12px;
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+
+.lead-card__price {
+  margin-left: 12px;
+  color: #555;
+}
+
+.lead-card__price strong {
+  color: var(--text);
+}
+
+/* Avatar */
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 1.2rem;
+}
+
+.avatar--orange {
+  background: var(--orange-soft);
+}
+
+.avatar--grey {
+  background: var(--grey-avatar);
+}
+
+/* Buttons */
+
+.button {
+  min-width: 100px;
+  padding: 9px 18px;
+  border: 0;
+  border-radius: 2px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.button--primary {
+  background: var(--orange);
+  border-bottom: 3px solid var(--orange-dark);
+  color: #fff;
+}
+
+.button--secondary {
+  background: var(--button-grey);
+  border-bottom: 3px solid var(--button-grey-dark);
+  color: #555;
+}
+
+/* Feedback */
+
+.status {
+  padding: 32px 0;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+  padding: 12px 16px;
+  border-left: 4px solid;
+  background: var(--card);
+}
+
+.banner--error {
+  border-color: #c62828;
+  color: #8e1c1c;
+}
+
+.banner__close {
+  border: 0;
+  background: none;
+  font-size: 1.3rem;
+  line-height: 1;
+  color: inherit;
+  cursor: pointer;
+}
