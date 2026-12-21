@@ -35,7 +35,7 @@ public sealed class ApiFactory(string connectionString) : WebApplicationFactory<
         builder.UseSetting("ConnectionStrings:Leads", connectionString);
         builder.UseSetting("Database:InitializeOnStartup", "true");
         builder.UseSetting("Email:OutputDirectory", EmailDirectory);
-        builder.UseSetting("Outbox:PollingInterval", "00:00:00.200");
+        builder.UseSetting("Subscriptions:PollingInterval", "00:00:00.200");
     }
 
     public override async ValueTask DisposeAsync()

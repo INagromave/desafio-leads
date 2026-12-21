@@ -1,7 +1,9 @@
+using Leads.Application.Abstractions;
 using Leads.Domain.Leads;
-using Leads.Infrastructure.Outbox;
 using Leads.Infrastructure.Persistence;
+using Leads.Infrastructure.Subscriptions;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 
@@ -13,10 +15,12 @@ public sealed class TestApp(ServiceProvider provider, FakeTimeProvider clock, st
 
     public string EmailDirectory { get; } = emailDirectory;
 
-    /// <summary>A unit of work, like one HTTP request: its own scope and DbContext.</summary>
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>A unit of work, like one HTTP request: its own scope, DbContext and tracker.</summary>
     public TestScope Scope() => new(provider.CreateAsyncScope());
 
-    public async Task<Lead> AddLeadAsync(int id, decimal price, DateTimeOffset? createdAt = null)
+    public async Task AddLeadAsync(int id, decimal price, DateTimeOffset? createdAt = null)
     {
         await using var scope = Scope();
         var lead = Lead.Create(
@@ -27,21 +31,50 @@ public sealed class TestApp(ServiceProvider provider, FakeTimeProvider clock, st
             "Convert the front building into a self contained living area.",
             Money.Create(price).Value,
             createdAt ?? Clock.GetUtcNow().AddDays(-1)).Value;
-        scope.Db.Leads.Add(lead);
-        await scope.Db.SaveChangesAsync(TestContext.Current.CancellationToken);
-        return lead;
+        scope.Get<ILeadRepository>().Add(lead);
+        await scope.Get<IUnitOfWork>().SaveChangesAsync(Ct);
     }
 
-    public async Task<int> DispatchOutboxAsync()
+    public async Task<int> RunNotificationsAsync()
     {
         await using var scope = Scope();
-        return await scope.Get<OutboxDispatcher>().DispatchPendingAsync(TestContext.Current.CancellationToken);
+        return await scope.Get<NotificationSubscription>().CatchUpAsync(Ct);
     }
+
+    internal async Task<SubscriptionCheckpoint> CheckpointAsync()
+    {
+        await using var scope = Scope();
+        return await scope.Db.Checkpoints.AsNoTracking().SingleAsync(Ct);
+    }
+
+    /// <summary>Makes the fake e-mail sender fail (its directory becomes a file), or work again.</summary>
+    public void BreakEmail(bool broken)
+    {
+        if (broken)
+        {
+            Directory.Delete(EmailDirectory, recursive: true);
+            File.WriteAllText(EmailDirectory, "not a directory");
+        }
+        else
+        {
+            File.Delete(EmailDirectory);
+            Directory.CreateDirectory(EmailDirectory);
+        }
+    }
+
+    public string[] Emails() => Directory.Exists(EmailDirectory) ? Directory.GetFiles(EmailDirectory) : [];
 
     public async ValueTask DisposeAsync()
     {
         await provider.DisposeAsync();
-        Directory.Delete(EmailDirectory, recursive: true);
+        if (File.Exists(EmailDirectory))
+        {
+            File.Delete(EmailDirectory);
+        }
+        else
+        {
+            Directory.Delete(EmailDirectory, recursive: true);
+        }
     }
 }
 

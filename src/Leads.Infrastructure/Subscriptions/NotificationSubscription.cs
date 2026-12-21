@@ -1,0 +1,132 @@
+using System.Diagnostics.CodeAnalysis;
+using Leads.Application.Abstractions;
+using Leads.Infrastructure.EventStore;
+using Leads.Infrastructure.Persistence;
+using MediatR;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Leads.Infrastructure.Subscriptions;
+
+/// <summary>
+/// Reads the event store after its checkpoint and publishes each event through MediatR (the sales
+/// e-mail handler listens to LeadAccepted). Delivery is at least once, in order: the checkpoint only
+/// moves after a successful publish, and a failure stops the batch so the event is retried first.
+/// </summary>
+internal sealed partial class NotificationSubscription(
+    LeadsDbContext db,
+    IPublisher publisher,
+    TimeProvider clock,
+    IOptions<SubscriptionOptions> options,
+    ILogger<NotificationSubscription> logger)
+{
+    public const string Name = "notifications";
+
+    private const int MaxErrorLength = 2000;
+
+    /// <returns>How many events were handled (delivered or parked) in this round.</returns>
+    public async Task<int> CatchUpAsync(CancellationToken cancellationToken)
+    {
+        await EnsureCheckpointAsync(db, startAt: 0, cancellationToken);
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        // UPDLOCK + READPAST: if another instance is running this subscription, skip the round.
+        var checkpoint = await db.Checkpoints
+            .FromSql($"SELECT * FROM SubscriptionCheckpoints WITH (UPDLOCK, READPAST) WHERE Name = {Name}")
+            .SingleOrDefaultAsync(cancellationToken);
+        if (checkpoint is null)
+        {
+            return 0;
+        }
+
+        var batch = await db.Events
+            .AsNoTracking()
+            .Where(stored => stored.Position > checkpoint.Position)
+            .OrderBy(stored => stored.Position)
+            .Take(options.Value.BatchSize)
+            .ToListAsync(cancellationToken);
+
+        var handled = 0;
+        foreach (var stored in batch)
+        {
+            var error = await TryPublishAsync(stored, cancellationToken);
+            if (error is null)
+            {
+                Advance(checkpoint, stored.Position);
+                handled++;
+                continue;
+            }
+
+            checkpoint.FailedAttempts++;
+            checkpoint.LastError = error;
+            LogDeliveryFailed(stored.Position, stored.Type, checkpoint.FailedAttempts, error);
+
+            if (checkpoint.FailedAttempts >= options.Value.MaxAttempts)
+            {
+                db.ParkedEvents.Add(new ParkedEvent
+                {
+                    Subscription = Name,
+                    Position = stored.Position,
+                    Error = error,
+                    ParkedAt = clock.GetUtcNow(),
+                });
+                LogParked(stored.Position, stored.Type);
+                Advance(checkpoint, stored.Position);
+                handled++;
+            }
+
+            break;
+        }
+
+        checkpoint.UpdatedAt = clock.GetUtcNow();
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return handled;
+    }
+
+    /// <summary>Creates the checkpoint row if missing. A new subscription starts at <paramref name="startAt"/>.</summary>
+    public static Task EnsureCheckpointAsync(LeadsDbContext db, long startAt, CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO SubscriptionCheckpoints (Name, Position, FailedAttempts)
+            SELECT {Name}, {startAt}, 0
+            WHERE NOT EXISTS (SELECT 1 FROM SubscriptionCheckpoints WITH (UPDLOCK, HOLDLOCK) WHERE Name = {Name})
+            """,
+            cancellationToken);
+
+    private static void Advance(SubscriptionCheckpoint checkpoint, long position)
+    {
+        checkpoint.Position = position;
+        checkpoint.FailedAttempts = 0;
+        checkpoint.LastError = null;
+    }
+
+    [SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "Any handler failure is recorded and retried; it must not stop the subscription.")]
+    private async Task<string?> TryPublishAsync(StoredEvent stored, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var domainEvent = EventSerializer.Deserialize(stored);
+            var notificationType = typeof(DomainEventNotification<>).MakeGenericType(domainEvent.GetType());
+            var notification = (INotification)Activator.CreateInstance(notificationType, domainEvent)!;
+            await publisher.Publish(notification, cancellationToken);
+            return null;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            var message = $"{exception.GetType().Name}: {exception.Message}";
+            return message.Length > MaxErrorLength ? message[..MaxErrorLength] : message;
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Event {Position} ({Type}) failed on attempt {Attempt}: {Error}")]
+    private partial void LogDeliveryFailed(long position, string type, int attempt, string error);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Event {Position} ({Type}) parked after the maximum attempts")]
+    private partial void LogParked(long position, string type);
+}

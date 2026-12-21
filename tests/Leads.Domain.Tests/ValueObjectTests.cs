@@ -54,13 +54,4 @@ public sealed class ValueObjectTests
             Lead.Create(new LeadId(1), contact, suburb, "Painters", "", price, LeadBuilder.CreatedAt).Error);
     }
 
-    [Fact]
-    public void New_lead_starts_pending_and_without_events()
-    {
-        var lead = LeadBuilder.NewLead();
-
-        Assert.Equal(LeadStatus.New, lead.Status);
-        Assert.Null(lead.DecidedAt);
-        Assert.Empty(lead.DomainEvents);
-    }
 }

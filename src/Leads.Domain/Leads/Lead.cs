@@ -4,28 +4,8 @@ namespace Leads.Domain.Leads;
 
 public sealed class Lead : AggregateRoot<LeadId>
 {
-    // Used by EF Core when materializing.
     private Lead()
     {
-    }
-
-    private Lead(
-        LeadId id,
-        Contact contact,
-        Suburb suburb,
-        string category,
-        string description,
-        Money price,
-        DateTimeOffset createdAt)
-    {
-        Id = id;
-        Contact = contact;
-        Suburb = suburb;
-        Category = category;
-        Description = description;
-        Price = price;
-        CreatedAt = createdAt;
-        Status = LeadStatus.New;
     }
 
     public Contact Contact { get; private set; } = null!;
@@ -72,7 +52,19 @@ public sealed class Lead : AggregateRoot<LeadId>
             return LeadErrors.DescriptionRequired;
         }
 
-        return new Lead(id, contact, suburb, category.Trim(), description.Trim(), price, createdAt);
+        var lead = new Lead();
+        lead.Raise(new LeadCreated(id, contact, suburb, category.Trim(), description.Trim(), price, createdAt));
+        return lead;
+    }
+
+    /// <summary>Rebuilds a lead from its stored events, oldest first.</summary>
+    public static Lead FromHistory(IEnumerable<IDomainEvent> history)
+    {
+        var lead = new Lead();
+        lead.LoadFromHistory(history);
+        return lead.Version > 0
+            ? lead
+            : throw new ArgumentException("A lead needs at least its LeadCreated event.", nameof(history));
     }
 
     public Result Accept(DateTimeOffset now)
@@ -82,11 +74,7 @@ public sealed class Lead : AggregateRoot<LeadId>
             return LeadErrors.NotPending(Id, Status);
         }
 
-        AcceptedPrice = LeadPricing.PriceOnAcceptance(Price);
-        Status = LeadStatus.Accepted;
-        DecidedAt = now;
-
-        Raise(new LeadAccepted(Id, Price, AcceptedPrice, now));
+        Raise(new LeadAccepted(Id, Price, LeadPricing.PriceOnAcceptance(Price), now));
         return Result.Success();
     }
 
@@ -97,10 +85,38 @@ public sealed class Lead : AggregateRoot<LeadId>
             return LeadErrors.NotPending(Id, Status);
         }
 
-        Status = LeadStatus.Declined;
-        DecidedAt = now;
-
         Raise(new LeadDeclined(Id, now));
         return Result.Success();
+    }
+
+    protected override void Apply(IDomainEvent domainEvent)
+    {
+        switch (domainEvent)
+        {
+            case LeadCreated created:
+                Id = created.LeadId;
+                Contact = created.Contact;
+                Suburb = created.Suburb;
+                Category = created.Category;
+                Description = created.Description;
+                Price = created.Price;
+                CreatedAt = created.OccurredAt;
+                Status = LeadStatus.New;
+                break;
+
+            case LeadAccepted accepted:
+                AcceptedPrice = accepted.AcceptedPrice;
+                Status = LeadStatus.Accepted;
+                DecidedAt = accepted.OccurredAt;
+                break;
+
+            case LeadDeclined declined:
+                Status = LeadStatus.Declined;
+                DecidedAt = declined.OccurredAt;
+                break;
+
+            default:
+                throw new ArgumentException($"Lead cannot apply {domainEvent.GetType().Name}.", nameof(domainEvent));
+        }
     }
 }

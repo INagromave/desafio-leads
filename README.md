@@ -38,6 +38,12 @@ Para ver os e-mails gerados pelos aceites:
 docker compose exec api sh -c 'cat /app/emails/*.txt'
 ```
 
+Para apagar o modelo de leitura (tabela `Leads`) e reconstruí-lo só a partir dos eventos:
+
+```bash
+docker compose exec api dotnet Leads.Api.dll rebuild-projections
+```
+
 Para começar do zero (apaga o banco e os e-mails): `docker compose down -v`.
 
 ### Opção 2: desenvolvimento local
@@ -69,8 +75,8 @@ isso a cada push.
 |---|---|
 | API | .NET 10 (LTS), Minimal APIs, OpenAPI nativo (`/openapi/v1.json` em Development) |
 | Aplicação | CQRS com MediatR 12.5 + FluentValidation |
-| Domínio | DDD: aggregate `Lead`, value objects e eventos de domínio, sem dependência de pacotes |
-| Persistência | EF Core 10 + SQL Server; outbox transacional para o evento de aceite |
+| Domínio | DDD: aggregate `Lead` event-sourced, value objects e eventos, sem dependência de pacotes |
+| Persistência | Event Sourcing com event store próprio no SQL Server (EF Core 10); projeção inline para leitura; assinatura com checkpoint para o e-mail |
 | Frontend | React 19 + TypeScript estrito + Vite + TanStack Query |
 | Testes | xUnit v3, Testcontainers, WebApplicationFactory, Vitest + Testing Library |
 
@@ -78,13 +84,15 @@ isso a cada push.
 
 ```
 src/
-  Leads.Domain          Lead (aggregate): Accept()/Decline(), regra de preço, eventos.
+  Leads.Domain          Lead (aggregate event-sourced): Create()/Accept()/Decline() emitem
+                        eventos; Apply() reconstrói o estado; FromHistory() reidrata.
                         Money, Contact, Suburb, LeadId (value objects). Result + DomainError.
   Leads.Application     Features/Leads/: um arquivo por caso de uso (comando ou query +
                         validador + handler). Portas: ILeadRepository, IUnitOfWork,
                         ILeadQueries, IEmailSender.
-  Leads.Infrastructure  EF Core (complex types, rowversion), migrations, seed, outbox
-                        (interceptor + dispatcher + BackgroundService), FakeEmailSender.
+  Leads.Infrastructure  EventStore/ (tabela EventStream, repositório, unidade de trabalho),
+                        ReadModel/ (projeção LeadView + rebuild), Subscriptions/ (checkpoint,
+                        retentativas, eventos estacionados), migrations, seed, FakeEmailSender.
   Leads.Api             Endpoints, mapeamento Result → ProblemDetails, composição.
 web/                    SPA React.
 tests/                  Um projeto de testes por camada.
@@ -96,13 +104,18 @@ As dependências apontam para dentro: Api → Infrastructure → Application →
 
 1. `POST /api/leads/{id}/accept` envia o comando `AcceptLeadCommand` pelo MediatR. O pipeline
    valida a entrada.
-2. O handler carrega o `Lead` e chama `lead.Accept(now)`. O domínio garante que só um lead
-   *New* é decidido, calcula o `AcceptedPrice` e registra o evento `LeadAccepted`.
-3. No `SaveChanges`, um interceptor converte o evento numa linha da tabela `OutboxMessages`,
-   **na mesma transação** da mudança de status. Não existe aceite gravado sem notificação
-   pendente, nem notificação de um aceite que não foi gravado.
-4. O `OutboxProcessor`, em segundo plano, publica o evento. O handler
-   `NotifySalesOnLeadAccepted` monta o e-mail e o `FakeEmailSender` grava o arquivo.
+2. O handler carrega o `Lead` **reidratado do seu stream** (`lead-{id}` na tabela
+   `EventStream`) e chama `lead.Accept(now)`. O domínio garante que só um lead *New* é
+   decidido, calcula o `AcceptedPrice` e emite o evento `LeadAccepted`.
+3. A unidade de trabalho acrescenta o evento ao stream com a versão seguinte e, **na mesma
+   transação**, aplica a projeção na tabela de leitura `Leads`. A tela nunca vê um estado
+   atrasado em relação aos eventos.
+4. A assinatura `notifications`, em segundo plano, lê os eventos depois do seu checkpoint e
+   os publica pelo MediatR. O handler `NotifySalesOnLeadAccepted` monta o e-mail e o
+   `FakeEmailSender` grava o arquivo. O checkpoint só avança depois da entrega.
+
+O evento é a única gravação do aceite: não há como existir aceite sem o evento que dispara o
+e-mail, que era o problema que a outbox resolvia na versão anterior.
 
 ### Endpoints
 
@@ -132,17 +145,38 @@ Toda falha volta como ProblemDetails (RFC 9457), com uma extensão `code` estáv
 - **"Notes" da aba Accepted** foi tratado como a descrição do lead, que é o que aparece no
   lugar dela na captura.
 - **Decisão só a partir de *New*.** Aceitar ou recusar um lead já decidido devolve 409.
-  Duas decisões simultâneas sobre o mesmo lead esbarram no `rowversion` (concorrência
-  otimista) e a segunda também recebe 409.
-- **Outbox em vez de enviar o e-mail no handler**, pelos motivos do fluxo acima. A entrega é
-  *at least once*. O `MessageId` do e-mail é estável por lead (`lead-{id}-accepted`), então
-  uma reentrega sobrescreve o mesmo arquivo em vez de duplicar. O processador usa
-  `UPDLOCK, READPAST` (pode rodar em mais de uma instância) e desiste de uma mensagem depois
-  de `Outbox:MaxAttempts` falhas, guardando o erro para análise.
+  Duas decisões simultâneas sobre o mesmo lead tentam gravar a mesma versão do stream; o
+  índice único `(StreamId, Version)` barra a segunda, que recebe 409 (concorrência otimista).
+- **Event store próprio no SQL Server**, em vez de um produto dedicado (EventStoreDB,
+  Marten), porque o enunciado pede SQL Server + EF. A tabela `EventStream` é só de acréscimo,
+  garantido pelo próprio banco: um gatilho recusa `UPDATE` e `DELETE`.
+- **Projeção inline**, não assíncrona: a tabela `Leads` é atualizada na mesma transação do
+  evento. Com uma projeção assíncrona, um cartão aceito poderia "voltar" para Invited no
+  próximo refresh até a projeção alcançar. O custo é a escrita ficar um pouco mais lenta, o
+  que não pesa neste volume. A tabela continua descartável: `rebuild-projections` apaga e
+  refaz tudo a partir dos eventos.
+- **Ordem sem buracos para os assinantes.** A coluna `Position` é identity, e identities podem
+  ser confirmadas fora de ordem entre transações concorrentes; um assinante pularia um evento
+  que confirmasse depois. Por isso quem grava no event store (o append e o rebuild) toma um
+  `sp_getapplock` exclusivo na transação: com um escritor por vez, as posições ficam visíveis
+  em ordem crescente. Neste volume a serialização não custa nada mensurável.
+- **E-mail por assinatura em vez de enviar no handler.** A entrega é *at least once*, em
+  ordem. O `MessageId` do e-mail é estável por lead (`lead-{id}-accepted`), então uma
+  reentrega sobrescreve o mesmo arquivo em vez de duplicar. A assinatura usa
+  `UPDLOCK, READPAST` (pode rodar em mais de uma instância). Depois de
+  `Subscriptions:MaxAttempts` falhas, o evento vai para `ParkedEvents` com o erro, e os
+  seguintes deixam de ficar presos atrás dele.
+- **O seed grava eventos** como qualquer outro lead (os aceitos das capturas têm o seu
+  `LeadAccepted`), e a assinatura começa depois deles: o histórico não dispara e-mail.
+- **Uma migration inicial só.** Na passagem para Event Sourcing a migration da versão com
+  tabela de estado foi substituída em vez de receber uma migration de conversão, porque nada
+  tinha sido publicado. Num sistema em produção, a conversão seria gerar um `LeadCreated`
+  (e o `LeadAccepted`/`LeadDeclined`) para cada linha existente.
 - **Erros esperados são `Result`, não exceções.** Exceção fica só para o inesperado e para a
   perda de corrida de concorrência, que vem da camada de dados.
-- **Value objects como complex types do EF Core 10**: viram colunas da tabela `Leads`, com
-  comparação por valor, sem tabelas extras.
+- **Value objects no JSON dos eventos** são lidos de volta pelas suas fábricas (`Money.Create`,
+  `Contact.Create`...), então um evento gravado nunca produz um value object inválido. O tipo
+  do evento é resolvido contra uma lista fechada, nunca carrega um tipo arbitrário.
 - **MediatR 12.5:** a partir da versão 13 o MediatR exige licença comercial; a linha 12 segue
   Apache-2.0.
 - **Datas no fuso de quem vê.** A API devolve `DateTimeOffset` e a tela formata no fuso do

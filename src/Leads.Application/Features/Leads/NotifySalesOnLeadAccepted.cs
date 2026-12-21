@@ -25,8 +25,8 @@ internal sealed class NotifySalesOnLeadAccepted(
 
         var accepted = notification.DomainEvent;
 
-        // The event was committed with the lead, so a missing lead is a bug, not a business case:
-        // throwing leaves the message in the outbox to be retried and investigated.
+        // The event was stored in the lead's own stream, so a missing lead is a bug, not a business
+        // case: throwing keeps the subscription's checkpoint here, to be retried and investigated.
         var lead = await leads.GetByIdAsync(accepted.LeadId, cancellationToken)
             ?? throw new InvalidOperationException($"Lead {accepted.LeadId} from a LeadAccepted event does not exist.");
 

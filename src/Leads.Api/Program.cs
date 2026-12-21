@@ -3,6 +3,7 @@ using Leads.Api.Endpoints;
 using Leads.Application;
 using Leads.Infrastructure;
 using Leads.Infrastructure.Persistence;
+using Leads.Infrastructure.ReadModel;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,6 +21,15 @@ builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
     .AllowAnyHeader()));
 
 var app = builder.Build();
+
+// `dotnet Leads.Api.dll rebuild-projections`: wipes the read model and replays every event into it.
+if (args.Contains("rebuild-projections", StringComparer.Ordinal))
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var replayed = await scope.ServiceProvider.GetRequiredService<ProjectionRebuilder>().RebuildAsync(CancellationToken.None);
+    Console.WriteLine($"Read model rebuilt from {replayed} events.");
+    return;
+}
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();

@@ -1,8 +1,10 @@
 using Leads.Application.Abstractions;
 using Leads.Application.Features.Leads;
 using Leads.Infrastructure.Email;
-using Leads.Infrastructure.Outbox;
+using Leads.Infrastructure.EventStore;
 using Leads.Infrastructure.Persistence;
+using Leads.Infrastructure.ReadModel;
+using Leads.Infrastructure.Subscriptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,18 +22,21 @@ public static class DependencyInjection
         var connectionString = configuration.GetConnectionString(ConnectionStringName)
             ?? throw new InvalidOperationException($"Connection string '{ConnectionStringName}' is not configured.");
 
-        services.AddSingleton<DomainEventsToOutboxInterceptor>();
-        services.AddDbContext<LeadsDbContext>((provider, options) => options
-            .UseSqlServer(connectionString)
-            .AddInterceptors(provider.GetRequiredService<DomainEventsToOutboxInterceptor>()));
+        services.AddDbContext<LeadsDbContext>(options => options.UseSqlServer(connectionString));
 
-        services.AddScoped<IUnitOfWork>(provider => provider.GetRequiredService<LeadsDbContext>());
-        services.AddScoped<ILeadRepository, LeadRepository>();
+        // Write side: event-sourced aggregates, appended with the inline projection.
+        services.AddScoped<AggregateTracker>();
+        services.AddScoped<ILeadRepository, EventSourcedLeadRepository>();
+        services.AddScoped<IUnitOfWork, EventStoreUnitOfWork>();
+
+        // Read side.
         services.AddScoped<ILeadQueries, LeadQueries>();
+        services.AddScoped<ProjectionRebuilder>();
 
-        services.AddScoped<OutboxDispatcher>();
-        services.AddHostedService<OutboxProcessor>();
-        services.AddOptions<OutboxOptions>().Bind(configuration.GetSection(OutboxOptions.SectionName));
+        // Side effects: asynchronous subscription to the event store.
+        services.AddScoped<NotificationSubscription>();
+        services.AddHostedService<SubscriptionProcessor>();
+        services.AddOptions<SubscriptionOptions>().Bind(configuration.GetSection(SubscriptionOptions.SectionName));
 
         services.AddSingleton<IEmailSender, FakeEmailSender>();
         services.AddOptions<EmailOptions>().Bind(configuration.GetSection(EmailOptions.SectionName));

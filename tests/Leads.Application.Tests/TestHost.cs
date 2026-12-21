@@ -46,15 +46,19 @@ internal sealed class TestHost : IDisposable
         _provider.Dispose();
     }
 
+    /// <summary>A lead as if already stored: LeadCreated is history, not a pending event.</summary>
     public static Lead NewLead(int id = 5577421, decimal price = 62m) =>
-        Lead.Create(
-            new LeadId(id),
-            Contact.Create("Bill", "Smith", "0412345678", "bill@mailinator.com").Value,
-            Suburb.Create("Yanderra", "2574").Value,
-            "Painters",
-            "Need to paint 2 aluminum windows and a sliding glass door",
-            Money.Create(price).Value,
-            Now.AddDays(-1)).Value;
+        Lead.FromHistory(
+        [
+            new LeadCreated(
+                new LeadId(id),
+                Contact.Create("Bill", "Smith", "0412345678", "bill@mailinator.com").Value,
+                Suburb.Create("Yanderra", "2574").Value,
+                "Painters",
+                "Need to paint 2 aluminum windows and a sliding glass door",
+                Money.Create(price).Value,
+                Now.AddDays(-1)),
+        ]);
 }
 
 internal sealed class InMemoryLeads : ILeadRepository, IUnitOfWork
@@ -70,6 +74,8 @@ internal sealed class InMemoryLeads : ILeadRepository, IUnitOfWork
         _leads.Add(lead.Id, lead);
         return lead;
     }
+
+    void ILeadRepository.Add(Lead lead) => Add(lead);
 
     public Task<Lead?> GetByIdAsync(LeadId id, CancellationToken cancellationToken)
     {

@@ -5,42 +5,42 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Leads.Infrastructure.Persistence;
 
-/// <summary>Read side: projects straight to the responses, no tracking, no aggregate loading.</summary>
+/// <summary>Read side: projects the LeadView rows straight to the responses, without tracking.</summary>
 internal sealed class LeadQueries(LeadsDbContext db) : ILeadQueries
 {
     public async Task<IReadOnlyList<InvitedLeadResponse>> ListInvitedAsync(CancellationToken cancellationToken) =>
-        await db.Leads
+        await db.LeadViews
             .AsNoTracking()
-            .Where(lead => lead.Status == LeadStatus.New)
+            .Where(lead => lead.Status == nameof(LeadStatus.New))
             .OrderByDescending(lead => lead.CreatedAt)
             .Select(lead => new InvitedLeadResponse(
-                lead.Id.Value,
-                lead.Contact.FirstName,
+                lead.Id,
+                lead.ContactFirstName,
                 lead.CreatedAt,
-                lead.Suburb.Name,
-                lead.Suburb.Postcode,
+                lead.SuburbName,
+                lead.SuburbPostcode,
                 lead.Category,
                 lead.Description,
-                lead.Price.Amount,
-                lead.Price.Currency))
+                lead.PriceAmount,
+                lead.PriceCurrency))
             .ToListAsync(cancellationToken);
 
     public async Task<IReadOnlyList<AcceptedLeadResponse>> ListAcceptedAsync(CancellationToken cancellationToken) =>
-        await db.Leads
+        await db.LeadViews
             .AsNoTracking()
-            .Where(lead => lead.Status == LeadStatus.Accepted)
+            .Where(lead => lead.Status == nameof(LeadStatus.Accepted))
             .OrderByDescending(lead => lead.CreatedAt)
             .Select(lead => new AcceptedLeadResponse(
-                lead.Id.Value,
-                lead.Contact.FirstName + (lead.Contact.LastName == null ? "" : " " + lead.Contact.LastName),
-                lead.Contact.PhoneNumber,
-                lead.Contact.Email,
+                lead.Id,
+                lead.ContactLastName == null ? lead.ContactFirstName : lead.ContactFirstName + " " + lead.ContactLastName,
+                lead.ContactPhoneNumber,
+                lead.ContactEmail,
                 lead.CreatedAt,
-                lead.Suburb.Name,
-                lead.Suburb.Postcode,
+                lead.SuburbName,
+                lead.SuburbPostcode,
                 lead.Category,
                 lead.Description,
-                lead.AcceptedPrice!.Amount,
-                lead.AcceptedPrice.Currency))
+                lead.AcceptedPriceAmount!.Value,
+                lead.AcceptedPriceCurrency!))
             .ToListAsync(cancellationToken);
 }

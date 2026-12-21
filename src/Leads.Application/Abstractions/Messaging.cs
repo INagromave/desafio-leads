@@ -17,7 +17,7 @@ public interface IQueryHandler<in TQuery, TResponse> : IRequestHandler<TQuery, R
 
 /// <summary>
 /// Carries a domain event through MediatR without making the domain depend on it.
-/// Published by the outbox processor after the event was committed.
+/// Published by the event store subscription, after the event was stored.
 /// </summary>
 public sealed record DomainEventNotification<TEvent>(TEvent DomainEvent) : INotification
     where TEvent : IDomainEvent;

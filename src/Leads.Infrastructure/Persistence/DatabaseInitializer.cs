@@ -1,4 +1,6 @@
+using Leads.Application.Abstractions;
 using Leads.Domain.Leads;
+using Leads.Infrastructure.Subscriptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -6,7 +8,10 @@ namespace Leads.Infrastructure.Persistence;
 
 public static class DatabaseInitializer
 {
-    /// <summary>Applies pending migrations and, on an empty database, inserts the sample leads.</summary>
+    /// <summary>
+    /// Applies pending migrations and, on an empty event store, stores the sample leads as events.
+    /// The notification subscription then starts after them: historical acceptances are not e-mailed.
+    /// </summary>
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         await using var scope = services.CreateAsyncScope();
@@ -14,13 +19,19 @@ public static class DatabaseInitializer
 
         await db.Database.MigrateAsync(cancellationToken);
 
-        if (await db.Leads.AnyAsync(cancellationToken))
+        if (!await db.Events.AnyAsync(cancellationToken))
         {
-            return;
+            var leads = scope.ServiceProvider.GetRequiredService<ILeadRepository>();
+            foreach (var lead in SampleLeads.Create())
+            {
+                leads.Add(lead);
+            }
+
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChangesAsync(cancellationToken);
         }
 
-        db.Leads.AddRange(SampleLeads.Create());
-        await db.SaveChangesAsync(cancellationToken);
+        var head = await db.Events.MaxAsync(stored => (long?)stored.Position, cancellationToken) ?? 0;
+        await NotificationSubscription.EnsureCheckpointAsync(db, startAt: head, cancellationToken);
     }
 }
 
@@ -71,11 +82,9 @@ internal static class SampleLeads
             Money.Create(price).Value,
             createdAt).Value;
 
-    // Historical acceptance: sales already knew about it, so its event is not sent again.
     private static Lead Accepted(Lead lead)
     {
         lead.Accept(lead.CreatedAt.AddHours(2));
-        lead.ClearDomainEvents();
         return lead;
     }
 }

@@ -34,7 +34,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
             {
                 ["ConnectionStrings:Leads"] = connectionString,
                 ["Email:OutputDirectory"] = emailDirectory,
-                ["Outbox:MaxAttempts"] = "3",
+                ["Subscriptions:MaxAttempts"] = "3",
             })
             .Build();
 
